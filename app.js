@@ -276,7 +276,12 @@ function draw(){
 function sleep(ms){ return new Promise(r=>setTimeout(r, ms)); }
 function nextFrame(){ return new Promise(r=>requestAnimationFrame(r)); }
 
+let starting = false;
 async function start(){
+  if (starting) return;
+  if (state.mode !== 'idle') return;
+  starting = true;
+
   // UI transition
   ui.btnStart.classList.add('hidden');
   ui.bigWrap.classList.remove('hidden');
@@ -288,11 +293,13 @@ async function start(){
     await requestMotionPermission();
     attachMotion();
   } catch (e) {
+    console.error(e);
     toast('Motion permission is required. Please allow Motion & Orientation Access.');
     // Restore start button
     ui.bigWrap.classList.add('hidden');
     ui.btnStart.classList.remove('hidden');
     setMode('idle');
+    starting = false;
     return;
   }
 
@@ -343,10 +350,13 @@ async function start(){
     ui.btnStart.classList.remove('hidden');
     ui.bigWrap.classList.add('hidden');
     setMode('idle');
+    starting = false;
   };
   window.addEventListener('pointerdown', restart, { once:true });
 }
 
+// Some mobile browsers are finicky about click; support multiple.
+ui.btnStart.addEventListener('pointerup', start);
 ui.btnStart.addEventListener('click', start);
 
 // init
