@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>ShakeBlast — phone acceleration challenge</title>
+  <meta name="description" content="A fullscreen countdown, then shake your phone as fast as you can. Score is based on acceleration. Local highscores." />
+  <style>
+    :root{
+      --bg1:#070a14; --bg2:#0b1430; --fg:#eef2ff; --muted:rgba(238,242,255,.75);
+      --a:#7cd4ff; --b:#7dffb2; --warn:#ffcc66; --danger:#ff6b8b;
+      --card: rgba(255,255,255,.06); --border: rgba(255,255,255,.12);
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
+    }
+    html,body{height:100%; margin:0; background:radial-gradient(1200px 800px at 15% 0%, #16245a 0%, var(--bg2) 45%, var(--bg1) 100%); color:var(--fg); font-family:var(--sans); overflow:hidden;}
+    button{font:inherit; color:var(--fg); background:rgba(255,255,255,.08); border:1px solid var(--border); border-radius:14px; padding:12px 14px; cursor:pointer}
+    button:hover{border-color:rgba(124,212,255,.35)}
+    button.primary{background:rgba(124,212,255,.16); border-color:rgba(124,212,255,.35)}
+    button.danger{background:rgba(255,107,139,.12); border-color:rgba(255,107,139,.35)}
+    button:disabled{opacity:.55; cursor:not-allowed}
+
+    .hud{position:fixed; inset:0; display:flex; flex-direction:column; padding:14px; gap:12px;}
+    .topbar{display:flex; gap:10px; align-items:center; justify-content:space-between;}
+    .brand{display:flex; align-items:center; gap:10px}
+    .logo{width:36px; height:36px; border-radius:12px; background:linear-gradient(135deg, rgba(124,212,255,.25), rgba(125,255,178,.15)); border:1px solid rgba(255,255,255,.14); display:grid; place-items:center; font-weight:800}
+    .meta{display:flex; flex-direction:column; line-height:1.1}
+    .meta .t{font-size:14px; font-weight:700}
+    .meta .s{font-size:12px; color:var(--muted)}
+
+    .panels{display:flex; gap:12px; flex:1; min-height:0;}
+    .left{flex:0 0 340px; max-width:44vw; display:flex; flex-direction:column; gap:12px; min-height:0;}
+    .main{flex:1; min-width:0; display:flex; flex-direction:column; gap:12px;}
+    .card{background:var(--card); border:1px solid var(--border); border-radius:16px; overflow:hidden;}
+    .card h2{margin:0; padding:10px 12px; font-size:12px; letter-spacing:.03em; color:var(--muted); border-bottom:1px solid rgba(255,255,255,.10);}
+    .card .body{padding:12px;}
+    .row{display:flex; gap:10px; flex-wrap:wrap;}
+    .small{font-size:12px; color:var(--muted)}
+    .mono{font-family:var(--mono)}
+    .kvs{display:grid; grid-template-columns:120px 1fr; gap:6px 10px; font-size:12px; color:var(--muted)}
+    .kvs .v{color:var(--fg); font-family:var(--mono)}
+
+    .stage{position:relative; flex:1; min-height:0;}
+    canvas{width:100%; height:100%; display:block; border-radius:16px;}
+
+    .bigCenter{position:absolute; inset:0; display:grid; place-items:center; pointer-events:none;}
+    .count{font-size:min(28vw, 160px); font-weight:900; letter-spacing:-.02em; text-shadow: 0 16px 60px rgba(0,0,0,.45);}
+    .count.go{background:linear-gradient(90deg, var(--a), var(--b)); -webkit-background-clip:text; background-clip:text; color:transparent;}
+    .subline{margin-top:10px; font-size:14px; color:var(--muted); text-align:center; max-width:40ch}
+
+    .badge{display:inline-flex; gap:8px; align-items:baseline; padding:8px 10px; border-radius:999px; border:1px solid rgba(255,255,255,.14); background:rgba(0,0,0,.20)}
+    .badge .n{font-size:18px; font-weight:800}
+
+    .toast{position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:rgba(10,14,28,.92); border:1px solid rgba(255,255,255,.14); padding:10px 12px; border-radius:12px; font-size:13px; color:var(--fg); display:none; max-width:min(92vw, 560px)}
+    .toast.on{display:block}
+
+    @media (max-width: 900px){
+      .panels{flex-direction:column;}
+      .left{max-width:unset; flex:0 0 auto;}
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="topbar">
+      <div class="brand">
+        <div class="logo">SB</div>
+        <div class="meta">
+          <div class="t">ShakeBlast</div>
+          <div class="s">fullscreen countdown → shake score → local highscores</div>
+        </div>
+      </div>
+      <div class="row">
+        <button class="primary" id="btnStart">Start</button>
+        <button id="btnRequest" title="Required on iOS">Enable motion</button>
+        <button id="btnFull">Fullscreen</button>
+        <button class="danger" id="btnReset">Reset highscore</button>
+      </div>
+    </div>
+
+    <div class="panels">
+      <div class="left">
+        <div class="card">
+          <h2>Status</h2>
+          <div class="body">
+            <div class="row" style="align-items:center; justify-content:space-between">
+              <div class="badge"><span class="small">Score</span> <span class="n" id="score">0</span></div>
+              <div class="badge"><span class="small">High</span> <span class="n" id="high">0</span></div>
+            </div>
+            <div style="height:10px"></div>
+            <div class="kvs">
+              <div>Mode</div><div class="v" id="mode">idle</div>
+              <div>Motion</div><div class="v" id="motion">not active</div>
+              <div>Samples</div><div class="v" id="samples">0</div>
+              <div>Peak g</div><div class="v" id="peak">0.00</div>
+              <div>Window</div><div class="v" id="window">0.0s</div>
+            </div>
+            <div style="height:10px"></div>
+            <div class="small">Tip: on iPhone you must tap <b>Enable motion</b>. Keep screen on, hold firmly, and shake fast when “GO” hits.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>How scoring works</h2>
+          <div class="body">
+            <div class="small">
+              We sample device acceleration and compute “shake energy” from high-pass filtered magnitude. Your score is the time-integral of energy during the GO window.
+              This is deterministic and runs locally.
+            </div>
+            <div style="height:10px"></div>
+            <div class="small mono" id="algo"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="main">
+        <div class="card" style="flex:1; min-height:0">
+          <h2>Playfield</h2>
+          <div class="body stage" style="padding:12px; height:100%">
+            <canvas id="c"></canvas>
+            <div class="bigCenter" aria-live="polite">
+              <div style="text-align:center">
+                <div class="count" id="count">3</div>
+                <div class="subline" id="hint">Tap Start. Then shake on GO.</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Leaderboard (this device)</h2>
+          <div class="body">
+            <div id="board" class="small"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
