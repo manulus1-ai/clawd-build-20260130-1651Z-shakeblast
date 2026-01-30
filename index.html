@@ -3,137 +3,118 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>ShakeBlast — phone acceleration challenge</title>
-  <meta name="description" content="A fullscreen countdown, then shake your phone as fast as you can. Score is based on acceleration. Local highscores." />
+  <title>ShakeBlast</title>
+  <meta name="description" content="Countdown. Then shake your phone as fast as possible. Big score + confetti." />
+  <link rel="icon" href="data:," />
   <style>
     :root{
-      --bg1:#070a14; --bg2:#0b1430; --fg:#eef2ff; --muted:rgba(238,242,255,.75);
-      --a:#7cd4ff; --b:#7dffb2; --warn:#ffcc66; --danger:#ff6b8b;
-      --card: rgba(255,255,255,.06); --border: rgba(255,255,255,.12);
+      --bg:#070812;
+      --fg:#f4f7ff;
+      --muted: rgba(244,247,255,.75);
+      --a:#7cd4ff;
+      --b:#7dffb2;
+      --danger:#ff6b8b;
       --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
       --sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial;
     }
-    html,body{height:100%; margin:0; background:radial-gradient(1200px 800px at 15% 0%, #16245a 0%, var(--bg2) 45%, var(--bg1) 100%); color:var(--fg); font-family:var(--sans); overflow:hidden;}
-    button{font:inherit; color:var(--fg); background:rgba(255,255,255,.08); border:1px solid var(--border); border-radius:14px; padding:12px 14px; cursor:pointer}
-    button:hover{border-color:rgba(124,212,255,.35)}
-    button.primary{background:rgba(124,212,255,.16); border-color:rgba(124,212,255,.35)}
-    button.danger{background:rgba(255,107,139,.12); border-color:rgba(255,107,139,.35)}
-    button:disabled{opacity:.55; cursor:not-allowed}
 
-    .hud{position:fixed; inset:0; display:flex; flex-direction:column; padding:14px; gap:12px;}
-    .topbar{display:flex; gap:10px; align-items:center; justify-content:space-between;}
-    .brand{display:flex; align-items:center; gap:10px}
-    .logo{width:36px; height:36px; border-radius:12px; background:linear-gradient(135deg, rgba(124,212,255,.25), rgba(125,255,178,.15)); border:1px solid rgba(255,255,255,.14); display:grid; place-items:center; font-weight:800}
-    .meta{display:flex; flex-direction:column; line-height:1.1}
-    .meta .t{font-size:14px; font-weight:700}
-    .meta .s{font-size:12px; color:var(--muted)}
+    html,body{height:100%; margin:0; background:radial-gradient(1200px 800px at 20% 0%, #13245d 0%, #0a1030 45%, var(--bg) 100%); color:var(--fg); font-family:var(--sans); overflow:hidden;}
 
-    .panels{display:flex; gap:12px; flex:1; min-height:0;}
-    .left{flex:0 0 340px; max-width:44vw; display:flex; flex-direction:column; gap:12px; min-height:0;}
-    .main{flex:1; min-width:0; display:flex; flex-direction:column; gap:12px;}
-    .card{background:var(--card); border:1px solid var(--border); border-radius:16px; overflow:hidden;}
-    .card h2{margin:0; padding:10px 12px; font-size:12px; letter-spacing:.03em; color:var(--muted); border-bottom:1px solid rgba(255,255,255,.10);}
-    .card .body{padding:12px;}
-    .row{display:flex; gap:10px; flex-wrap:wrap;}
-    .small{font-size:12px; color:var(--muted)}
-    .mono{font-family:var(--mono)}
-    .kvs{display:grid; grid-template-columns:120px 1fr; gap:6px 10px; font-size:12px; color:var(--muted)}
-    .kvs .v{color:var(--fg); font-family:var(--mono)}
+    .stage{position:fixed; inset:0; display:grid; place-items:center;}
+    canvas{position:fixed; inset:0; width:100%; height:100%; display:block;}
 
-    .stage{position:relative; flex:1; min-height:0;}
-    canvas{width:100%; height:100%; display:block; border-radius:16px;}
+    .ui{position:fixed; inset:0; display:grid; place-items:center; padding:16px; text-align:center;}
 
-    .bigCenter{position:absolute; inset:0; display:grid; place-items:center; pointer-events:none;}
-    .count{font-size:min(28vw, 160px); font-weight:900; letter-spacing:-.02em; text-shadow: 0 16px 60px rgba(0,0,0,.45);}
-    .count.go{background:linear-gradient(90deg, var(--a), var(--b)); -webkit-background-clip:text; background-clip:text; color:transparent;}
-    .subline{margin-top:10px; font-size:14px; color:var(--muted); text-align:center; max-width:40ch}
+    .startBtn{
+      appearance:none;
+      border:0;
+      font:inherit;
+      cursor:pointer;
+      color:var(--fg);
+      padding:20px 26px;
+      border-radius:22px;
+      background:linear-gradient(135deg, rgba(124,212,255,.22), rgba(125,255,178,.14));
+      box-shadow:
+        0 22px 60px rgba(0,0,0,.45),
+        inset 0 0 0 1px rgba(255,255,255,.16);
+      transform: translateY(0);
+      transition: transform .08s ease, filter .08s ease;
+      min-width:min(88vw, 420px);
+    }
+    .startBtn:active{transform: translateY(2px) scale(.99); filter:saturate(1.12)}
+    .startTitle{font-weight:900; font-size: clamp(28px, 7vw, 56px); letter-spacing:-.02em}
+    .startSub{margin-top:8px; color:var(--muted); font-size:14px}
 
-    .badge{display:inline-flex; gap:8px; align-items:baseline; padding:8px 10px; border-radius:999px; border:1px solid rgba(255,255,255,.14); background:rgba(0,0,0,.20)}
-    .badge .n{font-size:18px; font-weight:800}
+    .big{
+      font-weight:1000;
+      font-size: min(30vw, 180px);
+      letter-spacing: -0.03em;
+      text-shadow: 0 22px 80px rgba(0,0,0,.55);
+      line-height:1;
+    }
+    .big.go{
+      background:linear-gradient(90deg, var(--a), var(--b));
+      -webkit-background-clip:text;
+      background-clip:text;
+      color:transparent;
+    }
 
-    .toast{position:fixed; left:50%; bottom:18px; transform:translateX(-50%); background:rgba(10,14,28,.92); border:1px solid rgba(255,255,255,.14); padding:10px 12px; border-radius:12px; font-size:13px; color:var(--fg); display:none; max-width:min(92vw, 560px)}
+    .subline{margin-top:14px; color:var(--muted); font-size:14px; max-width:42ch; margin-left:auto; margin-right:auto}
+
+    .hud{
+      position:fixed;
+      top: max(12px, env(safe-area-inset-top));
+      left: max(12px, env(safe-area-inset-left));
+      right: max(12px, env(safe-area-inset-right));
+      display:flex;
+      justify-content:space-between;
+      align-items:center;
+      gap:10px;
+      pointer-events:none;
+      opacity:.95;
+    }
+    .pill{
+      pointer-events:none;
+      display:inline-flex;
+      align-items:baseline;
+      gap:10px;
+      padding:10px 12px;
+      border-radius:999px;
+      background:rgba(0,0,0,.30);
+      border:1px solid rgba(255,255,255,.14);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 14px 40px rgba(0,0,0,.35);
+    }
+    .pill .k{color:rgba(244,247,255,.70); font-size:12px}
+    .pill .v{font-family:var(--mono); font-size:14px}
+
+    .toast{position:fixed; left:50%; bottom:max(18px, env(safe-area-inset-bottom)); transform:translateX(-50%);
+      background:rgba(10,14,28,.92); border:1px solid rgba(255,255,255,.14); padding:10px 12px; border-radius:12px;
+      font-size:13px; color:var(--fg); display:none; max-width:min(92vw, 560px)}
     .toast.on{display:block}
 
-    @media (max-width: 900px){
-      .panels{flex-direction:column;}
-      .left{max-width:unset; flex:0 0 auto;}
-    }
+    .hidden{display:none !important}
   </style>
 </head>
 <body>
-  <div class="hud">
-    <div class="topbar">
-      <div class="brand">
-        <div class="logo">SB</div>
-        <div class="meta">
-          <div class="t">ShakeBlast</div>
-          <div class="s">fullscreen countdown → shake score → local highscores</div>
-        </div>
-      </div>
-      <div class="row">
-        <button class="primary" id="btnStart">Start</button>
-        <button id="btnRequest" title="Required on iOS">Enable motion</button>
-        <button id="btnFull">Fullscreen</button>
-        <button class="danger" id="btnReset">Reset highscore</button>
-      </div>
-    </div>
+  <canvas id="bg" aria-hidden="true"></canvas>
+  <canvas id="fx" aria-hidden="true"></canvas>
 
-    <div class="panels">
-      <div class="left">
-        <div class="card">
-          <h2>Status</h2>
-          <div class="body">
-            <div class="row" style="align-items:center; justify-content:space-between">
-              <div class="badge"><span class="small">Score</span> <span class="n" id="score">0</span></div>
-              <div class="badge"><span class="small">High</span> <span class="n" id="high">0</span></div>
-            </div>
-            <div style="height:10px"></div>
-            <div class="kvs">
-              <div>Mode</div><div class="v" id="mode">idle</div>
-              <div>Motion</div><div class="v" id="motion">not active</div>
-              <div>Samples</div><div class="v" id="samples">0</div>
-              <div>Peak g</div><div class="v" id="peak">0.00</div>
-              <div>Window</div><div class="v" id="window">0.0s</div>
-            </div>
-            <div style="height:10px"></div>
-            <div class="small">Tip: on iPhone you must tap <b>Enable motion</b>. Keep screen on, hold firmly, and shake fast when “GO” hits.</div>
-          </div>
-        </div>
+  <div class="hud" aria-hidden="true">
+    <div class="pill"><span class="k">mode</span><span class="v" id="mode">idle</span></div>
+    <div class="pill"><span class="k">score</span><span class="v" id="score">0</span></div>
+  </div>
 
-        <div class="card">
-          <h2>How scoring works</h2>
-          <div class="body">
-            <div class="small">
-              We sample device acceleration and compute “shake energy” from high-pass filtered magnitude. Your score is the time-integral of energy during the GO window.
-              This is deterministic and runs locally.
-            </div>
-            <div style="height:10px"></div>
-            <div class="small mono" id="algo"></div>
-          </div>
-        </div>
-      </div>
+  <div class="ui">
+    <button id="btnStart" class="startBtn">
+      <div class="startTitle">START</div>
+      <div class="startSub">Fullscreen countdown → then shake as fast as possible</div>
+      <div class="startSub" style="opacity:.9">(iPhone will ask for Motion permission)</div>
+    </button>
 
-      <div class="main">
-        <div class="card" style="flex:1; min-height:0">
-          <h2>Playfield</h2>
-          <div class="body stage" style="padding:12px; height:100%">
-            <canvas id="c"></canvas>
-            <div class="bigCenter" aria-live="polite">
-              <div style="text-align:center">
-                <div class="count" id="count">3</div>
-                <div class="subline" id="hint">Tap Start. Then shake on GO.</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="card">
-          <h2>Leaderboard (this device)</h2>
-          <div class="body">
-            <div id="board" class="small"></div>
-          </div>
-        </div>
-      </div>
+    <div id="bigWrap" class="hidden">
+      <div id="big" class="big">3</div>
+      <div id="sub" class="subline">Get ready…</div>
     </div>
   </div>
 

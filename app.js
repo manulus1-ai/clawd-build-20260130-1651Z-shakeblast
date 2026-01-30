@@ -1,52 +1,46 @@
 const el = (id)=>document.getElementById(id);
 const ui = {
   btnStart: el('btnStart'),
-  btnRequest: el('btnRequest'),
-  btnFull: el('btnFull'),
-  btnReset: el('btnReset'),
-  score: el('score'),
-  high: el('high'),
+  bigWrap: el('bigWrap'),
+  big: el('big'),
+  sub: el('sub'),
   mode: el('mode'),
-  motion: el('motion'),
-  samples: el('samples'),
-  peak: el('peak'),
-  window: el('window'),
-  count: el('count'),
-  hint: el('hint'),
-  board: el('board'),
+  score: el('score'),
   toast: el('toast'),
-  algo: el('algo'),
-  canvas: el('c'),
+  bg: el('bg'),
+  fx: el('fx'),
 };
 
-const STORAGE_KEY = 'shakeblast_v1';
+const STORAGE_KEY = 'shakeblast_v2';
 
 const state = {
   mode: 'idle', // idle | countdown | go | done
-  haveMotion: false,
-  permission: 'unknown',
   score: 0,
+  energy: 0,
+  energySmooth: 0,
   peakG: 0,
   samples: 0,
   goMs: 5000,
   countdownFrom: 3,
-  t0: 0,
-  lastT: 0,
   // high-pass filter
   ema: 0,
-  emaAlpha: 0.08,
-  // smoothing for visual punch
-  energy: 0,
-  energySmooth: 0,
-  // for leaderboard
-  highs: [], // [{ts,score,peakG}]
+  emaAlpha: 0.10,
+  lastT: 0,
+  haveMotion: false,
+  motionAttached: false,
+  highs: [], // stored, not shown (can be used later)
 };
+
+function setMode(m){
+  state.mode = m;
+  ui.mode.textContent = m;
+}
 
 function toast(msg){
   ui.toast.textContent = msg;
   ui.toast.classList.add('on');
   clearTimeout(toast._t);
-  toast._t = setTimeout(()=>ui.toast.classList.remove('on'), 2400);
+  toast._t = setTimeout(()=>ui.toast.classList.remove('on'), 2200);
 }
 
 function loadStore(){
@@ -54,107 +48,74 @@ function loadStore(){
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return;
     const d = JSON.parse(raw);
-    if (Array.isArray(d.highs)) state.highs = d.highs.slice(0,10);
+    if (Array.isArray(d.highs)) state.highs = d.highs;
   }catch{}
 }
 function saveStore(){
-  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify({ highs: state.highs })); }catch{}
+  try{ localStorage.setItem(STORAGE_KEY, JSON.stringify({ highs: state.highs.slice(-30) })); }catch{}
 }
 
 function formatScore(n){
   return Math.round(n).toLocaleString();
 }
 
-function updateBoard(){
-  const hs = state.highs.slice().sort((a,b)=>b.score-a.score).slice(0,10);
-  const rows = hs.map((h,i)=>{
-    const d = new Date(h.ts);
-    const t = d.toLocaleString(undefined,{month:'short',day:'2-digit',hour:'2-digit',minute:'2-digit'});
-    return `${String(i+1).padStart(2,'0')}. ${formatScore(h.score)}  (peak ${h.peakG.toFixed(2)}g)  —  ${t}`;
-  });
-  ui.board.innerHTML = rows.length ? `<pre class="mono" style="margin:0">${rows.join('\n')}</pre>` : '<span class="small">No scores yet. Hit Start.</span>';
-  ui.high.textContent = hs.length ? formatScore(hs[0].score) : '0';
-}
-
-function setMode(m){
-  state.mode = m;
-  ui.mode.textContent = m;
+async function ensureFullscreen(){
+  try{
+    if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+  } catch {
+    // ignore
+  }
 }
 
 async function requestMotionPermission(){
-  // iOS requires explicit request
+  // iOS requires explicit request from a user gesture.
   if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function'){
-    try{
-      const r = await DeviceMotionEvent.requestPermission();
-      state.permission = r;
-      if (r === 'granted'){
-        toast('Motion permission granted');
-        attachMotion();
-      } else {
-        toast('Motion permission not granted');
-      }
-      return;
-    }catch(e){
-      console.error(e);
-      toast('Permission request failed');
-      return;
-    }
+    const res = await DeviceMotionEvent.requestPermission();
+    if (res !== 'granted') throw new Error('motion_permission_denied');
   }
-  // Android/desktop: no permission flow
-  attachMotion();
 }
 
-let motionAttached = false;
 function attachMotion(){
-  if (motionAttached) return;
-  motionAttached = true;
-  window.addEventListener('devicemotion', onMotion, { passive: true });
+  if (state.motionAttached) return;
+  state.motionAttached = true;
+  window.addEventListener('devicemotion', onMotion, { passive:true });
   state.haveMotion = true;
-  ui.motion.textContent = 'listening';
-  toast('Motion listener active');
 }
 
 function gFromAccel(ax, ay, az){
-  // Prefer accelerationIncludingGravity for availability.
-  // Convert magnitude (m/s^2) to g.
   const mag = Math.sqrt(ax*ax + ay*ay + az*az);
   return mag / 9.80665;
 }
 
 function energyFromG(g){
-  // High-pass: remove slow drift using EMA.
+  // High-pass via EMA to remove slow drift.
   state.ema = (1 - state.emaAlpha) * state.ema + state.emaAlpha * g;
   const hp = Math.max(0, g - state.ema);
-  // Nonlinear boost to reward fast shaking.
+  // Nonlinear boost: rewards fast movement.
   return hp * hp;
 }
 
 function onMotion(ev){
-  const accG = ev.accelerationIncludingGravity || ev.acceleration || null;
-  if (!accG) return;
+  const acc = ev.accelerationIncludingGravity || ev.acceleration || null;
+  if (!acc) return;
 
-  const ax = Number(accG.x || 0);
-  const ay = Number(accG.y || 0);
-  const az = Number(accG.z || 0);
+  const ax = Number(acc.x || 0);
+  const ay = Number(acc.y || 0);
+  const az = Number(acc.z || 0);
   const g = gFromAccel(ax, ay, az);
 
   state.samples++;
-  ui.samples.textContent = String(state.samples);
-
   state.peakG = Math.max(state.peakG, g);
-  ui.peak.textContent = state.peakG.toFixed(2);
 
   const t = performance.now();
   const dt = state.lastT ? Math.min(0.05, Math.max(0.001, (t - state.lastT) / 1000)) : 0.016;
   state.lastT = t;
 
   const e = energyFromG(g);
-  // For visuals
   state.energy = e;
-  state.energySmooth = state.energySmooth * 0.85 + e * 0.15;
+  state.energySmooth = state.energySmooth * 0.86 + e * 0.14;
 
   if (state.mode === 'go'){
-    // Integrate energy over time
     state.score += e * (dt * 1000);
     ui.score.textContent = formatScore(state.score);
   }
@@ -162,184 +123,234 @@ function onMotion(ev){
 
 function resetRun(){
   state.score = 0;
+  state.energy = 0;
+  state.energySmooth = 0;
   state.peakG = 0;
   state.samples = 0;
   state.ema = 0;
-  state.energy = 0;
-  state.energySmooth = 0;
   state.lastT = 0;
   ui.score.textContent = '0';
-  ui.peak.textContent = '0.00';
-  ui.samples.textContent = '0';
 }
 
-async function startGame(){
-  if (!motionAttached){
-    toast('Enable motion first');
-  }
-  resetRun();
-  setMode('countdown');
-  ui.hint.textContent = 'Get ready… shake as soon as it says GO.';
+// --- Confetti + background FX ---
+const bgCtx = ui.bg.getContext('2d');
+const fxCtx = ui.fx.getContext('2d');
+let W=1,H=1,DPR=1;
 
-  // Fullscreen attempt (works best from user gesture)
-  try{ if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); }catch{}
-
-  for (let i = state.countdownFrom; i >= 1; i--){
-    ui.count.textContent = String(i);
-    ui.count.classList.remove('go');
-    await sleep(900);
-  }
-
-  ui.count.textContent = 'GO';
-  ui.count.classList.add('go');
-  ui.hint.textContent = 'SHAKE!';
-  setMode('go');
-
-  const tStart = performance.now();
-  while (performance.now() - tStart < state.goMs){
-    ui.window.textContent = `${((performance.now()-tStart)/1000).toFixed(1)}s / ${(state.goMs/1000).toFixed(0)}s`;
-    await nextFrame();
-  }
-
-  setMode('done');
-  ui.count.textContent = 'DONE';
-  ui.count.classList.remove('go');
-  ui.hint.textContent = 'Nice. Hit Start to try again.';
-  ui.window.textContent = `${(state.goMs/1000).toFixed(0)}s / ${(state.goMs/1000).toFixed(0)}s`;
-
-  const finalScore = Math.round(state.score);
-  state.highs.push({ ts: Date.now(), score: finalScore, peakG: state.peakG });
-  state.highs = state.highs.slice(-30);
-  saveStore();
-  updateBoard();
-
-  toast(finalScore > 0 ? `Score: ${formatScore(finalScore)}` : 'No motion detected — try enabling motion');
-}
-
-function sleep(ms){ return new Promise(r=>setTimeout(r, ms)); }
-function nextFrame(){ return new Promise(r=>requestAnimationFrame(r)); }
-
-// --- visuals ---
-const ctx = ui.canvas.getContext('2d');
-let w=0,h=0;
 function resize(){
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
-  const rect = ui.canvas.getBoundingClientRect();
-  w = Math.max(1, Math.floor(rect.width * dpr));
-  h = Math.max(1, Math.floor(rect.height * dpr));
-  ui.canvas.width = w; ui.canvas.height = h;
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  const r = document.body.getBoundingClientRect();
+  W = Math.max(1, Math.floor(r.width * DPR));
+  H = Math.max(1, Math.floor(r.height * DPR));
+  ui.bg.width = W; ui.bg.height = H;
+  ui.fx.width = W; ui.fx.height = H;
 }
 window.addEventListener('resize', resize);
 
-const particles = [];
-function spawn(n, intensity){
+const sparks = [];
+const confetti = [];
+
+function spawnSparks(intensity){
+  const n = Math.floor(2 + 22 * Math.min(1.4, intensity));
   for (let i=0;i<n;i++){
     const ang = Math.random()*Math.PI*2;
-    const sp = (0.6 + Math.random()*1.8) * (20 + 180*intensity);
-    particles.push({
-      x: w/2 + (Math.random()-0.5)*40,
-      y: h/2 + (Math.random()-0.5)*40,
+    const sp = (120 + 580*intensity) * (0.3 + Math.random()*0.9);
+    sparks.push({
+      x: W/2 + (Math.random()-0.5)*50,
+      y: H/2 + (Math.random()-0.5)*50,
       vx: Math.cos(ang)*sp,
       vy: Math.sin(ang)*sp,
       life: 0,
-      ttl: 0.5 + Math.random()*0.8,
+      ttl: 0.35 + Math.random()*0.6,
       r: 2 + Math.random()*6,
-      hue: 190 + Math.random()*90,
+      hue: 180 + Math.random()*120,
+    });
+  }
+}
+
+function popConfetti(){
+  const colors = ['#7cd4ff','#7dffb2','#ffcc66','#ff6b8b','#caa0ff','#ffffff'];
+  const bursts = 180;
+  for (let i=0;i<bursts;i++){
+    const a = (-Math.PI/2) + (Math.random()-0.5)*1.2;
+    const sp = 520 + Math.random()*980;
+    confetti.push({
+      x: W/2,
+      y: H*0.35,
+      vx: Math.cos(a)*sp,
+      vy: Math.sin(a)*sp,
+      g: 1400,
+      rot: Math.random()*Math.PI,
+      vr: (Math.random()-0.5)*18,
+      w: 6 + Math.random()*10,
+      h: 10 + Math.random()*18,
+      life: 0,
+      ttl: 2.6 + Math.random()*1.8,
+      c: colors[(Math.random()*colors.length)|0],
     });
   }
 }
 
 function draw(){
   const t = performance.now()/1000;
-  const intensity = Math.min(1.6, state.energySmooth * 2.2);
 
-  // background
-  ctx.clearRect(0,0,w,h);
-  const g = ctx.createRadialGradient(w*0.5, h*0.55, 10, w*0.5, h*0.55, Math.max(w,h)*0.7);
-  g.addColorStop(0, `rgba(124,212,255,${0.10+0.10*intensity})`);
-  g.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  ctx.fillRect(0,0,w,h);
-  ctx.fillStyle = g;
-  ctx.fillRect(0,0,w,h);
+  // bg
+  bgCtx.clearRect(0,0,W,H);
+  bgCtx.fillStyle = 'rgba(0,0,0,0.12)';
+  bgCtx.fillRect(0,0,W,H);
 
   // center pulse
-  const pulse = 40 + 170*intensity;
-  ctx.save();
-  ctx.translate(w/2, h/2);
-  ctx.globalAlpha = 0.9;
+  const intensity = Math.min(1.8, state.energySmooth * 2.1);
+  const pulse = 50 + 220*intensity;
+  bgCtx.save();
+  bgCtx.translate(W/2, H/2);
   for (let i=0;i<3;i++){
-    ctx.beginPath();
-    const r = pulse*(0.55+i*0.35) + 12*Math.sin(t*3+i);
-    ctx.strokeStyle = `rgba(125,255,178,${0.25/(i+1)})`;
-    ctx.lineWidth = 8 - i*2;
-    ctx.arc(0,0,r,0,Math.PI*2);
-    ctx.stroke();
+    bgCtx.beginPath();
+    const r = pulse*(0.55+i*0.35) + 10*Math.sin(t*3+i);
+    bgCtx.strokeStyle = `rgba(124,212,255,${0.22/(i+1)})`;
+    bgCtx.lineWidth = (10 - i*3) * DPR;
+    bgCtx.arc(0,0,r,0,Math.PI*2);
+    bgCtx.stroke();
   }
-  ctx.restore();
+  bgCtx.restore();
 
-  // particles
-  if (state.mode === 'go'){
-    if (intensity > 0.08) spawn(Math.floor(2 + 16*intensity), intensity);
-  }
+  // sparks while GO
+  if (state.mode === 'go' && intensity > 0.06) spawnSparks(intensity);
 
-  for (let i=particles.length-1;i>=0;i--){
-    const p = particles[i];
+  // fx layer
+  fxCtx.clearRect(0,0,W,H);
+
+  // sparks update
+  for (let i=sparks.length-1;i>=0;i--){
+    const p = sparks[i];
     p.life += 1/60;
     const a = 1 - p.life/p.ttl;
-    p.vx *= 0.96;
-    p.vy *= 0.96;
+    p.vx *= 0.94;
+    p.vy *= 0.94;
     p.x += p.vx*(1/60);
     p.y += p.vy*(1/60);
 
-    ctx.globalAlpha = Math.max(0, a);
-    ctx.fillStyle = `hsla(${p.hue}, 90%, 60%, ${0.9*a})`;
-    ctx.beginPath();
-    ctx.arc(p.x,p.y,p.r*(0.7+0.8*(1-a)),0,Math.PI*2);
-    ctx.fill();
+    fxCtx.globalAlpha = Math.max(0, a);
+    fxCtx.fillStyle = `hsla(${p.hue}, 95%, 60%, ${0.95*a})`;
+    fxCtx.beginPath();
+    fxCtx.arc(p.x,p.y,p.r*DPR,0,Math.PI*2);
+    fxCtx.fill();
 
-    if (p.life >= p.ttl) particles.splice(i,1);
+    if (p.life >= p.ttl) sparks.splice(i,1);
   }
 
-  // footer hint
-  ctx.globalAlpha = 0.9;
-  ctx.fillStyle = 'rgba(255,255,255,.10)';
-  ctx.fillRect(14, h-46, Math.min(w-28, 420), 32);
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = 'rgba(238,242,255,.85)';
-  ctx.font = `${Math.floor(Math.min(w,h)*0.02)+10}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  ctx.fillText(state.mode === 'go' ? 'SHAKE HARD → more particles → higher score' : 'Tap Start. Enable motion on iOS.', 24, h-24);
+  // confetti update
+  for (let i=confetti.length-1;i>=0;i--){
+    const c = confetti[i];
+    c.life += 1/60;
+    const a = 1 - c.life/c.ttl;
+    c.vy += c.g*(1/60);
+    c.vx *= 0.995;
+    c.vy *= 0.995;
+    c.x += c.vx*(1/60);
+    c.y += c.vy*(1/60);
+    c.rot += c.vr*(1/60);
+
+    fxCtx.save();
+    fxCtx.translate(c.x,c.y);
+    fxCtx.rotate(c.rot);
+    fxCtx.globalAlpha = Math.max(0, a);
+    fxCtx.fillStyle = c.c;
+    fxCtx.fillRect(-c.w*0.5*DPR, -c.h*0.5*DPR, c.w*DPR, c.h*DPR);
+    fxCtx.restore();
+
+    if (c.life >= c.ttl || c.y > H + 100*DPR) confetti.splice(i,1);
+  }
+
+  // subtle shake on big text during GO
+  if (state.mode === 'go'){
+    const shake = Math.min(14, 120*state.energySmooth);
+    ui.bigWrap.style.transform = `translate(${(Math.random()-0.5)*shake}px, ${(Math.random()-0.5)*shake}px)`;
+  } else {
+    ui.bigWrap.style.transform = 'translate(0,0)';
+  }
 
   requestAnimationFrame(draw);
 }
 
-function updateAlgoText(){
-  ui.algo.textContent = `energy(t) = max(0, |a_g| - EMA(|a_g|))^2;\nscore = ∫ energy(t) dt over GO window (ms).\n|a_g| uses accelerationIncludingGravity magnitude / 9.80665.`;
+function sleep(ms){ return new Promise(r=>setTimeout(r, ms)); }
+function nextFrame(){ return new Promise(r=>requestAnimationFrame(r)); }
+
+async function start(){
+  // UI transition
+  ui.btnStart.classList.add('hidden');
+  ui.bigWrap.classList.remove('hidden');
+
+  resetRun();
+
+  // Must be in user gesture: request permission + fullscreen.
+  try{
+    await requestMotionPermission();
+    attachMotion();
+  } catch (e) {
+    toast('Motion permission is required. Please allow Motion & Orientation Access.');
+    // Restore start button
+    ui.bigWrap.classList.add('hidden');
+    ui.btnStart.classList.remove('hidden');
+    setMode('idle');
+    return;
+  }
+
+  await ensureFullscreen();
+
+  // Countdown
+  setMode('countdown');
+  ui.big.classList.remove('go');
+  ui.sub.textContent = 'Get ready…';
+
+  for (let i = state.countdownFrom; i >= 1; i--){
+    ui.big.textContent = String(i);
+    await sleep(900);
+  }
+
+  // GO
+  setMode('go');
+  ui.big.textContent = 'GO';
+  ui.big.classList.add('go');
+  ui.sub.textContent = 'SHAKE!';
+
+  const tStart = performance.now();
+  while (performance.now() - tStart < state.goMs){
+    // show live score during GO
+    ui.big.textContent = formatScore(state.score);
+    await nextFrame();
+  }
+
+  // DONE
+  setMode('done');
+  ui.big.classList.remove('go');
+  const final = Math.round(state.score);
+  ui.big.textContent = formatScore(final);
+  ui.sub.textContent = 'Nice. Tap to play again.';
+
+  // record highscore silently
+  state.highs.push({ ts: Date.now(), score: final, peakG: state.peakG });
+  state.highs = state.highs.slice(-30);
+  saveStore();
+
+  popConfetti();
+
+  // Tap anywhere to restart
+  const restart = () => {
+    window.removeEventListener('pointerdown', restart);
+    ui.sub.textContent = '';
+    ui.big.textContent = '3';
+    ui.btnStart.classList.remove('hidden');
+    ui.bigWrap.classList.add('hidden');
+    setMode('idle');
+  };
+  window.addEventListener('pointerdown', restart, { once:true });
 }
 
-ui.btnRequest.addEventListener('click', requestMotionPermission);
-ui.btnStart.addEventListener('click', startGame);
-ui.btnFull.addEventListener('click', async () => {
-  try{ if (!document.fullscreenElement) await document.documentElement.requestFullscreen(); else await document.exitFullscreen(); }
-  catch{ toast('Fullscreen not available'); }
-});
-ui.btnReset.addEventListener('click', () => {
-  if (!confirm('Reset highscore list on this device?')) return;
-  state.highs = [];
-  saveStore();
-  updateBoard();
-  toast('Highscores reset');
-});
+ui.btnStart.addEventListener('click', start);
 
 // init
 loadStore();
-updateBoard();
-updateAlgoText();
 resize();
 draw();
-
-// auto attach on non-iOS (where permission not required)
-if (!(typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function')){
-  // attach immediately; user may still need to allow sensor access in browser settings.
-  attachMotion();
-}
+setMode('idle');
